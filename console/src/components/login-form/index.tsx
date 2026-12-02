@@ -10,7 +10,7 @@ type PropType = {
 export default function LoginForm({finishFn, pendding, btnText = '登陆'}: PropType) {
   return(
     <Form onFinish={finishFn}>
-      <Form.Item name="username" initialValue={'lisi'} rules={[
+      <Form.Item name="username" initialValue={'system'} rules={[
         {required: true, message: '请输入用户名'},
         {min: 3, message: '最少3位'}
       ]}>
