@@ -23,7 +23,9 @@
     "web:lint": "pnpm --filter web lint",
     "build": "pnpm run server:build & pnpm run console:build & pnpm run web:build",
     "lint": "pnpm run server:lint && pnpm run console:lint && pnpm run web:lint && pnpm --filter db-shared lint && pnpm --filter live-service lint && pnpm --filter @mooc/ai-ui lint",
-    "prepare": "husky"
+    "prepare": "husky",
+    "docs:check": "node scripts/docs-check.mjs",
+    "docs:fix": "node scripts/docs-check.mjs --fix"
   },
   "keywords": [],
   "author": "",

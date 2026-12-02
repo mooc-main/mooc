@@ -1,8 +1,11 @@
-# 直播模块架构与实现参考（原方案 / 现架构 / 本次改动）
+# 直播模块架构（现状基线）
 
-> 定位：本文是直播（WebRTC + HLS 旁路）模块的长期参考基线，供后续修改与迭代时对照。
-> 生成于 2026-10-14。"原方案" = git HEAD（重构前）；"现架构" = 工作区当前未提交代码。
-> 深度过程记录见仓库根目录四份计划文档（见文末索引），本文只保留结论性事实。
+> 类型：**architecture / 现状**。本文只描述「系统现在是怎么工作的」与「改前必读红线」。
+> 迁移自原 `.agent/docs/直播模块架构与实现参考.md`（2026-10-14 生成）。
+> 端口段划分与 HLS 就绪判据**为什么**这样定，见 `docs/notes/0002-live-media-port-and-readiness.md`（本文不复述理由）。
+>
+> 章节状态标注：§1 / §3 / §5 / §6 = **现状**；§2「原实现」与 §4「本次改动」= **历史记录**（重构前基线与当次迭代流水账），
+> 保留仅为对照，**不作为当前代码的事实来源**；改直播模块时只需读 §1 / §3 / §5。
 
 ---
 
@@ -122,8 +125,8 @@ app.ts                 /hls 静态挂 tmp/hls，whiteList 免鉴权；setHeaders
 
 ### 3.5 页面消费与元数据通道
 
-- console：`/live/list`（管理 CRUD）→ `/live/:id` 控制台（`console/index.tsx` 状态机 scheduled/live/ended/paused，`startLive/closeLive` 调 `/api/live` + ref 控制 `components/live.tsx`（推流 UI，消费 live-service）与 `components/chat.tsx`（/ws/chat））。
-- web：`(content-page)/live/[id]/page.tsx`（SSR 取 liveInfo + `modules/live/live.tsx` 观众播放 + `chat.tsx`）、`(content-page)/live/center`、`(mobile-page)/m-live/[id]`；元数据走 Next API `web/src/app/api/live/[id]、/center`（直连 Mongoose）。
+- console：`/live/list`（管理 CRUD）→ `/live/:id` 控制台（`console/src/pages/live/console/index.tsx` 状态机 scheduled/live/ended/paused，`startLive/closeLive` 调 `/api/live` + ref 控制 `console/src/pages/live/console/components/live.tsx`（推流 UI，消费 `@mooc/live-service`）与 `console/src/pages/live/console/components/chat.tsx`（/ws/chat））。
+- web：`(content-page)/live/[id]/page.tsx`（SSR 取 liveInfo + `web/src/modules/live/live.tsx` 观众播放 + `web/src/modules/live/chat.tsx`）、`(content-page)/live/center`、`(mobile-page)/m-live/[id]`；元数据走 Next API `web/src/app/api/live/[id]、/center`（直连 Mongoose）。
 - server `/api/live`：直播实体 CRUD（@mooc/db-shared `Live` 模型：title/instructor/status/startTime/endTime 等）。
 
 ### 3.6 房间生命周期时序（一次完整直播）
@@ -155,7 +158,7 @@ app.ts                 /hls 静态挂 tmp/hls，whiteList 免鉴权；setHeaders
 | 重写 | `server/src/servers/websocket/index.ts` | 生命周期信号、worker died 挂钩、metrics reporter |
 | 删除 | `web/src/services/live/*`、`console/src/pages/live/console/services/*` | 三份副本收敛到 live-service（`web/tsconfig.json`、console 引用同步改 `@mooc/live-service`） |
 
-### 4.2 HLS 旁路修复迭代（3.23→3.26，详见修复计划文档）
+### 4.2 HLS 旁路修复迭代（3.23→3.26，历史记录）
 - **connect 时机**：stderr 首行 → `waitForUdpPortBound` 确认 bind 后显式 `connect()`（comedia:false）。
 - **假就绪→真就绪**：existsSync/onOpening → `watchPlaylist` 轮询本代 `segmentCount()>0` 唯一入口（3.25 不变量 2）。
 - **单一写者**：stop 改 async 且确认退出（SIGTERM→2s→SIGKILL→10s）；spawn 前清目录；`-hls_flags` 去 `append_list` + 加 `temp_file`（3.25 不变量 1）。
@@ -193,4 +196,5 @@ app.ts                 /hls 静态挂 tmp/hls，whiteList 免鉴权；setHeaders
 - 3.22 `hlsStream` ack 信封对第三方旧解析的兼容字段（A/B/C）未决策。
 - E″ 音画同步复测押后（用户指示声音保持现状）。
 - 零自动化测试；`hlsStream` 契约变更只能靠日志与第三方联调回归。
-- 以上过程与决策全量记录：`直播观众订阅与HLS旁路修复计划.md`（3.19–3.26）、`直播架构重构计划.md`、`直播循环播放方案.md`、`直播推流音频偏码修复计划.md`、`直播长期演进架构计划.md`（仓库根目录）。
+- 计划文档缺失：本文引用的 5 份仓库根目录计划文档（直播观众订阅与 HLS 旁路修复计划 / 直播架构重构计划 / 直播循环播放方案 / 直播推流音频偏码修复计划 / 直播长期演进架构计划）**从未提交进 git，本地也不存在**，过程记录已丢失。
+  端口划分与就绪判据的可复用结论已固化进 `docs/notes/0002-live-media-port-and-readiness.md`。

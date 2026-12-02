@@ -10,3 +10,6 @@ tmp
 .next
 **/prompts/**
 .DS_Store
+
+# Agent 临时计划区（不入库）
+.scratch
