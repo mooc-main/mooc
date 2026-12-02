@@ -9,8 +9,10 @@ import type {
 } from 'mediasoup/types'
 import { HlsPipeline } from '../media-pipeline/hls-pipeline.ts'
 import { mediasoupManager } from '../mediasoup/manager.ts'
+import { INGEST_SOCKET_ID } from './types.ts'
 import type {
   ConsumerParams,
+  IngestedProducerInput,
   ProducerRecord,
   RoomBroadcastEvent,
   RoomEmitter,
@@ -279,20 +281,90 @@ export class RoomRuntime {
     return true
   }
 
+  // ── 常驻注入流（live-ingest）────────────────────────────────
+  /**
+   * 登记注入器创建的虚拟 producer：不绑定 socket 会话，
+   * 不受 removeSession/closeAllProducers 连坐。广播形态与 socket produce 的
+   * ack 路径一致（room.produce 自身不广播，newProduce 发生在 websocket/live.ts）。
+   */
+  addIngestedProducer(input: IngestedProducerInput): ProducerRecord {
+    const { producer, type } = input
+    const record: ProducerRecord = {
+      producerId: producer.id,
+      producer,
+      socketId: INGEST_SOCKET_ID,
+      kind: producer.kind,
+      type,
+      virtual: true,
+    }
+    this.producers.set(record.producerId, record)
+    this.state = 'live'
+    this.watchProducer(producer)
+    this.hls.scheduleSync()
+    logger.info({
+      message: 'live room producer ingested',
+      roomId: this.roomId,
+      producerId: producer.id,
+      kind: record.kind,
+      type,
+    })
+    if (!this.closing) {
+      this.broadcast('newProduce', {
+        producerId: record.producerId,
+        kind: record.kind,
+        appData: { type },
+      })
+    }
+    return record
+  }
+
+  /** 摘除注入流记录并关闭 producer（teardown 由注入器调用；非 virtual 记录不受理） */
+  removeIngestedProducer(producerId: string): boolean {
+    const record = this.producers.get(producerId)
+    if (!record || !record.virtual) {
+      return false
+    }
+    this.dropProducer(producerId)
+    closeQuietly(() => record.producer.close(), { roomId: this.roomId, producerId })
+    logger.info({
+      message: 'live room producer ungested',
+      roomId: this.roomId,
+      producerId,
+      type: record.type,
+    })
+    if (!this.closing) {
+      this.broadcast('producerClosed', { producerId, appData: { type: record.type } })
+    }
+    return true
+  }
+
+  /** 房间内是否存在真人（非注入、未关闭）视频推流 —— live-ingest 让位判定依据 */
+  hasRealVideoProducer(): boolean {
+    return [...this.producers.values()].some(
+      (item) => item.kind === 'video' && !item.virtual && !item.producer.closed,
+    )
+  }
+
   /**
    * 保持既有语义：推流者断线时关闭房间内全部 producer，
    * 并广播一次不带 producerId 的 producerClosed，让前端清空消费列表。
+   *
+   * 常驻注入流（virtual）豁免：真人讲师断线不得连坐停掉常驻流。
+   * 房间内仍剩 virtual producer 时改为逐路广播带 producerId 的关闭事件，
+   * 避免前端 removeAllConsumer 把注入流一并误杀；无注入流时语义与原来完全一致。
    */
   closeAllProducers(reason: string) {
-    if (!this.producers.size) {
+    const records = [...this.producers.values()].filter((item) => !item.virtual)
+    if (!records.length) {
       return
     }
-    const records = [...this.producers.values()]
     records.forEach((record) => {
       this.dropProducer(record.producerId)
       closeQuietly(() => record.producer.close(), { roomId: this.roomId, producerId: record.producerId })
     })
-    this.state = 'idle'
+    if (!this.producers.size) {
+      this.state = 'idle'
+    }
     logger.info({
       message: 'live room producers closed',
       roomId: this.roomId,
@@ -300,7 +372,13 @@ export class RoomRuntime {
       count: records.length,
     })
     if (!this.closing) {
-      this.broadcast('producerClosed', {})
+      if (this.producers.size) {
+        records.forEach((record) => {
+          this.broadcast('producerClosed', { producerId: record.producerId, appData: { type: record.type } })
+        })
+      } else {
+        this.broadcast('producerClosed', {})
+      }
     }
   }
 

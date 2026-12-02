@@ -9,6 +9,7 @@ tmp
 .env**
 .next
 **/prompts/**
+.trae
 .DS_Store
 
 # Agent 临时计划区（不入库）

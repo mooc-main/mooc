@@ -64,9 +64,16 @@
 | `PRIVATE_KEY_PATH` / `PUBLIC_KEY_PATH` | web | 相对 `process.cwd()` 的 PEM 路径 |
 | `SOCKETIO_HOST` | console | 经 `vite.config` 的 `define` 注入 `process.env.SOCKETIO_HOST`，**不是** Vite 自动注入 |
 | `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL_NAME` / `POSTGRES_URL` / `INTERNAL_API_SECRET` | agents | 见 `agents/config/settings.py` |
+| `LIVE_INGEST_ENABLED` | server | 常驻自动推流总开关；非真值即完全不注册 timer |
+| `LIVE_INGEST_ROOM_ID` | server | 注入的专用房间 ID（空则保持惰性） |
+| `LIVE_INGEST_SOURCE` | server | 素材：本地路径 / `http(s)`/`rtmp(s)`/`rtsp`/`udp`/`srt` 直链；空 → lavfi 彩条保底 |
+| `LIVE_INGEST_VIDEO_TYPE` / `LIVE_INGEST_AUDIO_TYPE` | server | 注入轨的 `appData.type`，白名单外回退默认值（见 `live.md` 3.1） |
+| `LIVE_INGEST_INTERVAL_MS` / `LIVE_INGEST_LOOP` / `LIVE_INGEST_ONLINE_LOOP` / `LIVE_INGEST_PUSH_AUDIO` / `LIVE_INGEST_DEFER_TO_REAL` | server | tick 周期 / file 循环 / 在线点播型循环 / 是否推音频 / 有真人视频推流时让位 |
+| `LIVE_INGEST_MAX_BITRATE` / `LIVE_INGEST_CONNECT_TIMEOUT_MS` | server | `-b:v`/`-maxrate`(bps) / 拉流 I/O 超时 → `-rw_timeout` |
+| `LIVE_INGEST_FFMPEG` | server | 注入侧 ffmpeg 可执行名（与 HLS 侧同源依赖） |
 
-> ⚠️ 未确认：`server/.env` 里存在一整组 `LIVE_INGEST_*`（常驻推流注入）变量，但 `server/src/` 内 **grep 不到任何 `LIVE_INGEST` 引用**。
-> 即配置有、代码无——可能是未提交的本地分支或已废弃方案。**不要依据这些变量写文档或代码**，需用户说明。
+⚠️ 上述 `LIVE_INGEST_*` 仅在 `pnpm server:dev`（tsx 直读 `src`）下生效，构建产物里读不到——
+原因与处置见 `docs/notes/0005-live-ingest-resident-push.md` 后果第 1 条。
 
 ## 无鉴权的入口（现状，非疏漏）
 

@@ -66,7 +66,9 @@ websocket/ws-ack.ts    WsAck 信封 {success,data?,error?,code?}；onWithAck 保
 live-room/types.ts     RoomState / RoomBroadcastEvent / SessionRecord(hasPublished) / RoomMetrics / HlsProducerItem
 live-room/room-runtime.ts   RoomRuntime：sessions/producers/producerConsumers 三张表；
                        transport 按方向复用（先 closeQuietly 旧的同方向）、produce/consume/closeProducer/
-                       removeSession(hasPublished→closeAllProducers)/closeAll(先广播 liveEnded)/getMetrics
+                       removeSession(hasPublished→closeAllProducers)/closeAll(先广播 liveEnded)/getMetrics；
+                       注入流入口 addIngestedProducer/removeIngestedProducer/hasRealVideoProducer，
+                       ProducerRecord.virtual=true 的记录不绑会话、closeAllProducers 跳过它们
 live-room/room-manager.ts   LiveRoomManager 单例：getOrCreate(closed 则重建)、close/closeAll、
                        startRoomMetricsReporter(unref)；⚠️ 无空闲回收
 mediasoup/manager.ts   MediasoupManager：单 worker 懒创建（rtcMinPort 20000/rtcMaxPort 39999）、
@@ -76,6 +78,18 @@ mediasoup/transcoder.ts createPlainTransport：串行 reserveUdpPortBlock(40000�
                        consume({paused:true}) 等管道 connect 后 resume；closePlainTransportList 幂等+释放段
 media-pipeline/hls-pipeline.ts   房间级 HLS 状态机（见 3.2）
 media-pipeline/ffmpeg-process.ts 进程+目录+日志封装（见 3.2）
+live-ingest/index.ts   常驻自动推流的对外入口 startLiveIngest/stopLiveIngest/getLiveIngestStatus；
+                       进程内 setInterval + timer.unref()，随 server 启停（挂在 websocket/index.ts）
+live-ingest/config.ts  LIVE_INGEST_* → IngestConfig；未启用或房间 ID 空返回 null（调用方不注册 timer）；
+                       resolveSourceKind() 判 file/url/lavfi，isVodUrl() 判在线点播型
+live-ingest/ingestor.ts IngestSupervisor：tick 幂等健康检查 + 修复（缺素材跳过、真人推流撤流置 deferred、
+                       会话残缺整代重建）；每轨一条 createPlainTransport(comedia:true) → produce →
+                       addIngestedProducer；退避 1s/3s/9s 用尽进 error 并停止重试
+live-ingest/ffmpeg-source.ts IngestFfmpeg：把素材转成 RTP 推给 PlainTransport 本地端口（每轨一个 -f rtp 输出）；
+                       SIGTERM→10s→SIGKILL 有界停止、stderr 去重 tail 20 随退出信息落日志
+live-ingest/rtp-params.ts 钉死 PT/SSRC 的 rtpParameters 构造（video 96 / audio 111、opus channels:2、
+                       h264 profile-level-id 4d0032、headerExtensions 留空）
+live-ingest/types.ts   IngestConfig / IngestState(idle→starting→ingesting|deferred|error→stopped) / IngestTrack / IngestStatus
 utils/visiblePort.ts   UDP 端口三工具：isUdpPortListening(ICMP 探测)/reserveUdpPortBlock(原子认领段+进程内
                        reservedPorts 表)/waitForUdpPortBound(等其他进程 bind)；红线：禁用 bind 探测
 app.ts                 /hls 静态挂 tmp/hls，whiteList 免鉴权；setHeaders：.m3u8 no-cache / 其他(.ts) no-store
@@ -138,7 +152,10 @@ app.ts                 /hls 静态挂 tmp/hls，whiteList 免鉴权；setHeaders
 → 观众 join → connected→recordUser → 存量 getProduces 补消费 / 增量 newProduce→getConsumer→recvTransport.consume
 → HlsPipeline.run(): teardown→plain×N(先 paused)→ffmpeg spawn→watchPlaylist→bind 确认→connect→resume
    → 出首片 → running → 广播 ffmpegReady；第三方 socket 发 hlsStream → ready:true + 恒定 url → curl /hls/...
-主播关共享 → closeProducer/producer '@close' → dropProducer → scheduleSync → run() 无 producer→idle
+常驻注入（无主播在场）→ live-ingest tick → plain×2 + produce×2 → addIngestedProducer(virtual)
+   → state=live + newProduce 广播 + hls.scheduleSync → 后续与真人直播同链路
+注入期真人上桌 → tick 检到 hasRealVideoProducer → stop ffmpeg → removeIngestedProducer×N → close transport
+   → state=deferred；真人停推后下一 tick 重新注入
 主播断线/关页 → disconnect → removeSession → hasPublished→closeAllProducers(广播 producerClosed {})
 点"结束直播" → closeLive → manager.close → 广播 liveEnded → hls.dispose(teardown(true) 删产物) → router close
 ```

@@ -1,6 +1,7 @@
 import { logger } from "@mooc/db-shared/index.ts";
 import { Server } from "http";
 import { Server as SocketServer } from "socket.io";
+import { startLiveIngest, stopLiveIngest } from "../live-ingest/index.ts";
 import { liveRoomManager, startRoomMetricsReporter } from "../live-room/room-manager.ts";
 import { mediasoupManager } from "../mediasoup/manager.ts";
 import createChatIo from "./chat.ts";
@@ -23,6 +24,8 @@ function registerLifecycleSignals() {
     shuttingDown = true;
     logger.info({ message: 'server shutting down', signal, rooms: liveRoomManager.roomCount });
     try {
+      // 注入器必须先于房间回收停手：teardown 依赖 room/transport 仍在
+      await stopLiveIngest();
       await liveRoomManager.closeAll(signal);
       await mediasoupManager.shutdown();
     } catch (error) {
@@ -55,6 +58,7 @@ const createWebsocketServer = async (appServer: Server) => {
   })
   registerLifecycleSignals()
   startRoomMetricsReporter()
+  startLiveIngest()
 
   createLiveIo(ioServer) // liveIo
   createChatIo(ioServer) // chatIo

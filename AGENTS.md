@@ -135,8 +135,12 @@ pnpm workspace 6 包 + 1 个独立 Python 服务（不在 workspace 内）：
 ### 提交前自检
 
 ```bash
-pnpm docs:check        # 改动了 docs/**、AGENTS.md 或包结构时必跑
+pnpm docs:gate         # 门禁：error 零新增（存量冻结在 scripts/docs-check.baseline.json）+ 常驻文档预算
+pnpm docs:check        # 全量明细；改动了 docs/**、AGENTS.md 或包结构时必跑
 ```
+门禁两条红线（理由见 `docs/notes/0006-doc-gate-ratchet-and-budgets.md`）：
+存量 error **只准减不准增**——修掉后跑 `pnpm docs:baseline` 收紧，**不得用 `--update` 掩盖新增**；
+`scripts/doc-budgets.json` 的上限**只准降不准升**，要升必须手改该文件并写明理由。
 
 ### 汇报格式（涉及文档时必须用）
 

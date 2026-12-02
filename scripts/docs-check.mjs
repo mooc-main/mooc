@@ -28,6 +28,8 @@ import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIX = process.argv.includes('--fix');
+// --json：把结构化结果交给 scripts/docs-gate.mjs 判定（基线棘轮 + 预算），人类可读输出与退出码由调用方决定
+const JSON_MODE = process.argv.includes('--json');
 const TODAY = new Date('2026-12-02T00:00:00+08:00');
 
 const IGNORE_DIRS = new Set([
@@ -507,6 +509,20 @@ for (const f of scanned) {
 /* ---------------- 输出 ---------------- */
 const order = { error: 0, warn: 1, info: 2 };
 issues.sort((a, b) => order[a.level] - order[b.level] || a.file.localeCompare(b.file) || a.line - b.line);
+
+if (JSON_MODE) {
+  const counts = { error: 0, warn: 0, info: 0 };
+  for (const i of issues) counts[i.level]++;
+  console.log(JSON.stringify({
+    counts,
+    scanned: scanned.length,
+    packages: pkgs.length,
+    notes: noteRows.length,
+    issues,
+    notesLog: notes,
+  }));
+  process.exit(0);
+}
 for (const i of issues) {
   console.log(i.level.toUpperCase().padEnd(5) + '  ' + i.file + ':' + i.line + '  ' + i.msg);
 }

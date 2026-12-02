@@ -1,1 +1,13 @@
+#!/usr/bin/env sh
+set -e
+
 pnpm lint-staged
+
+# 文档门禁：只在暂存区命中文档 / 规则 / 门禁脚本 / 包清单时跑
+# 1) docs-gate  —— docs-check error 零新增（存量冻结在 scripts/docs-check.baseline.json）
+# 2) doc-budgets —— 常驻文档上下文预算（scripts/doc-budgets.json，上限只准降不准升）
+if git diff --cached --name-only --diff-filter=ACMR \
+  | grep -qE '(^|/)(AGENTS|CLAUDE)\.md$|^docs/|^\.husky/pre-commit$|^scripts/(docs-|verify-doc)|^package\.json$|^pnpm-workspace\.yaml$'; then
+  node scripts/docs-gate.mjs --staged
+  node scripts/verify-doc-budgets.mjs
+fi

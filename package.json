@@ -25,7 +25,12 @@
     "lint": "pnpm run server:lint && pnpm run console:lint && pnpm run web:lint && pnpm --filter db-shared lint && pnpm --filter live-service lint && pnpm --filter @mooc/ai-ui lint",
     "prepare": "husky",
     "docs:check": "node scripts/docs-check.mjs",
-    "docs:fix": "node scripts/docs-check.mjs --fix"
+    "docs:fix": "node scripts/docs-check.mjs --fix",
+    "docs:gate": "node scripts/docs-gate.mjs --staged",
+    "docs:baseline": "node scripts/docs-gate.mjs --update",
+    "docs:budgets": "node scripts/verify-doc-budgets.mjs",
+    "docs:budgets:list": "node scripts/verify-doc-budgets.mjs --list",
+    "docs:budgets:tighten": "node scripts/verify-doc-budgets.mjs --tighten"
   },
   "keywords": [],
   "author": "",

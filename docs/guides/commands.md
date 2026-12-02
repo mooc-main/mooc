@@ -57,6 +57,14 @@ uv run pytest tests                         # 3 个上下文相关测试
 ```bash
 pnpm docs:check                 # 只读校验，不改文件（error>0 时退出码 1）
 pnpm docs:fix                   # 重算 monorepo.md 的 GENERATED 区 + 同步 notes/README.md 索引（保留人工备注列）
+pnpm docs:gate                  # 门禁：与 scripts/docs-check.baseline.json 比 error，新增即失败（已挂 pre-commit）
+pnpm docs:baseline              # 确实清掉了存量后，重算基线收紧额度（棘轮只准向下）
+pnpm docs:budgets               # 常驻文档上下文预算校验（scripts/doc-budgets.json）
+pnpm docs:budgets:list          # 用量表：单位 = CJK 字符数 + 拉丁词数，非 wc -w
+pnpm docs:budgets:tighten       # 按当前用量 +15% 余量下调上限（只降不升）
+
+> `docs:gate` 只判「新增」。49 条存量全部来自 `agents/**` 引用——该目录 **不在 git 里**
+> （`git ls-files agents/` = 0），不是 49 个各写错的文档。别顺手「修文档路径」绕过它。
 ```
 
 ## 提交

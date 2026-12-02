@@ -41,6 +41,8 @@
 | [0002](./notes/0002-live-media-port-and-readiness.md) | implemented | server/live-media | UDP 端口分段 + HLS 真就绪判据 |
 | [0003](./notes/0003-agent-context-layering.md) | implemented | agents/context | 上下文四层结构、摘要、7 条内嵌 ADR |
 | [0004](./notes/0004-context-optimization-rollout-plan.md) | archived | agents/context | 0003 的实施计划（**禁止据此改代码**） |
+| [0005](./notes/0005-live-ingest-resident-push.md) | proposed | server/live-ingest | 常驻自动推流的选型（**未确认，勿据此改架构**） |
+| [0006](./notes/0006-doc-gate-ratchet-and-budgets.md) | implemented | repo/docs-governance | 文档门禁：基线棘轮 + 上下文预算 |
 
 ## 指南（怎么做）
 
@@ -84,8 +86,8 @@
 ## 已知「未确认」清单（需用户拍板，Agent 不得猜测）
 
 1. Node 运行时基线：`README.md` 写 v20.18.3，本机 v24.x，**所有 package.json 无 `engines`**。
-2. `server/.env` 里整套 `LIVE_INGEST_*` 变量在 `server/src` 内无任何引用（配置有、代码无）。
-3. `agents/prompts/` 不存在且被 gitignore → 提示词内容完全不可核实，`agents/` 无法从本检出启动。
-4. `be-agents/` 与 `openspec/` 的用途与去留。
-5. `(mobile-page)` 下没有 ai-learn 路由：移动端无 AI 学习入口，是产品决策还是遗漏。
-6. JWT 12h 过期 vs cookie 24h 存活：既有不一致，是否要统一。
+2. `agents/prompts/` 不存在且被 gitignore → 提示词内容完全不可核实，`agents/` 无法从本检出启动。
+3. `be-agents/` 与 `openspec/` 的用途与去留。
+4. `(mobile-page)` 下没有 ai-learn 路由：移动端无 AI 学习入口，是产品决策还是遗漏。
+5. JWT 12h 过期 vs cookie 24h 存活：既有不一致，是否要统一。
+6. note 0005（常驻自动推流）仍是 `proposed`：转 `implemented` 需用户确认。

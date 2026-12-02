@@ -14,6 +14,17 @@ export type ProducerRecord = {
   socketId: string
   kind: 'audio' | 'video'
   type: ProducerTrackType
+  /** 常驻推流注入器（live-ingest）登记的虚拟 producer：不属于任何会话，closeAllProducers 豁免 */
+  virtual?: boolean
+}
+
+/** 注入流的伪 socketId：仅用于表格展示，不参与会话查找（live-ingest 专用） */
+export const INGEST_SOCKET_ID = '__live_ingest__'
+
+/** addIngestedProducer 的登记入参（producer 由注入器经 PlainTransport 创建） */
+export type IngestedProducerInput = {
+  producer: Producer
+  type: ProducerTrackType
 }
 
 /** 单个 socket 在房间内的会话 */

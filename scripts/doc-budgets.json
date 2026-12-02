@@ -1,0 +1,24 @@
+{
+  "_comment": "常驻文档的上下文预算。上限只准降不准升：--tighten 自动下调；上调必须手改本文件并在提交信息里说明理由。",
+  "policy": {
+    "unit": "上下文单位 = CJK 字符数 + 拉丁词数（近似 token；wc -w 对中文失真）",
+    "headroom": 0.15,
+    "scope": "只预算「常驻文档」：Agent 每次任务都要读的。docs/notes/*.md 不预算——决策记录是追加式历史，卡字数会抑制写理由"
+  },
+  "ceilings": {
+    "AGENTS.md": 2390,
+    "docs/architecture/ai-learn.md": 1280,
+    "docs/architecture/auth.md": 1100,
+    "docs/architecture/live.md": 3810,
+    "docs/architecture/monorepo.md": 1060,
+    "docs/architecture/runtime.md": 1010,
+    "docs/contracts/events.md": 1230,
+    "docs/contracts/http-api.md": 1050,
+    "docs/contracts/shared-types.md": 1210,
+    "docs/guides/coding.md": 1000,
+    "docs/guides/commands.md": 910,
+    "docs/guides/git.md": 940,
+    "docs/INDEX.md": 1290,
+    "docs/notes/README.md": 1260
+  }
+}
