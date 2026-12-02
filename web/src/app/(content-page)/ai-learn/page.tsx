@@ -112,7 +112,7 @@ export default function AILearn() {
               className="mt-3 text-sm font-medium text-primary hover:text-primary-700"
               onClick={() => requireLogin()}
             >
-              登录
+              自动登录
             </button>
           </div>
         ) : loadFailed ? (
