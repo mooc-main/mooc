@@ -16,6 +16,10 @@ function HeadAvatar({ userInfo, outFn }: { userInfo: UserType; outFn: () => Prom
   const [pending, setPending] = useState(false);
   const items = [
     {
+      key: "console",
+      label: "管理端",
+    },
+    {
       key: "out",
       label: "退出登陆",
     },
@@ -25,6 +29,9 @@ function HeadAvatar({ userInfo, outFn }: { userInfo: UserType; outFn: () => Prom
       setPending(true);
       await outFn();
       setPending(false);
+    }
+    if (key === "console") {
+      window.open(process.env.NEXT_PUBLIC_CONSOLE_URL || "", "_blank");
     }
   };
   return (
@@ -44,11 +51,14 @@ function LoginForm({ loginForm, submit, pending }: { loginForm: FormInstance; su
   const onFinish = async () => {
     submit();
   };
+  useEffect(() => {
+    onFinish()
+  }, [])
   return (
     <Form className="!mt-2" form={loginForm} onFinish={onFinish}>
       <FormItem
         name="username"
-        initialValue="lisi"
+        initialValue="system"
         rules={[{ required: true, message: "请输入用户名" }]}
       >
         <Input placeholder="请输入用户名" prefix={<UserOutlined />}></Input>
@@ -78,7 +88,7 @@ function LoginForm({ loginForm, submit, pending }: { loginForm: FormInstance; su
           disabled={pending}
           loading={pending}
         >
-          登陆
+          登录
         </Button>
       </FormItem>
     </Form>
@@ -135,7 +145,7 @@ export default function HeadAuth() {
         <Space>
           <Spin spinning={pending}>
             <Button type="primary" onClick={() => setOpen(1)}>
-              登录
+              自动登录
             </Button>
           </Spin>
         </Space>
