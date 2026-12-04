@@ -2,6 +2,8 @@ import { logger } from '@mooc/db-shared/index.ts'
 import type {
   Consumer,
   DtlsParameters,
+  DtlsState,
+  IceState,
   Producer,
   RtpCapabilities,
   RtpParameters,
@@ -20,6 +22,74 @@ import type {
   RoomState,
   SessionRecord,
 } from './types.ts'
+
+/** consumer/producer 的 stats() 形状不同但共同字段一致，这里只取排障需要的公共项 */
+async function readStreamStats(
+  call: () => Promise<unknown[]>,
+): Promise<Partial<StreamDebugStats>> {
+  try {
+    const [first] = await call()
+    if (!first || typeof first !== 'object') {
+      return {}
+    }
+    const stats = first as Record<string, unknown>
+    const num = (key: string) => (typeof stats[key] === 'number' ? (stats[key] as number) : undefined)
+    return {
+      byteCount: num('byteCount'),
+      packetCount: num('packetCount'),
+      bitrate: num('bitrate'),
+      packetsLost: num('packetsLost'),
+      packetsDiscarded: num('packetsDiscarded'),
+      pliCount: num('pliCount'),
+      firCount: num('firCount'),
+      score: num('score'),
+      roundTripTime: num('roundTripTime'),
+    }
+  } catch (error) {
+    return { statsError: (error as Error).message }
+  }
+}
+
+function tupleLabel(transport?: { iceSelectedTuple?: { remoteIp?: string; remotePort?: number; protocol?: string } }) {
+  const tuple = transport?.iceSelectedTuple
+  if (!tuple?.remoteIp || !tuple.remotePort) {
+    return undefined
+  }
+  return `${tuple.protocol ?? '?'}/${tuple.remoteIp}:${tuple.remotePort}`
+}
+
+export type StreamDebugStats = {
+  label: string
+  producerId: string
+  closed: boolean
+  paused?: boolean
+  producerPaused?: boolean
+  byteCount?: number
+  packetCount?: number
+  bitrate?: number
+  packetsLost?: number
+  packetsDiscarded?: number
+  pliCount?: number
+  firCount?: number
+  score?: number
+  roundTripTime?: number
+  statsError?: string
+}
+
+export type SessionDebugStats = {
+  socketId: string
+  hasPublished: boolean
+  iceState?: IceState
+  dtlsState?: DtlsState
+  remoteTuple?: string
+  consumers: StreamDebugStats[]
+}
+
+export type RoomDebugStats = {
+  roomId: string
+  producers: StreamDebugStats[]
+  sessions: SessionDebugStats[]
+}
 
 export type TransportDirection = 'send' | 'recv'
 
@@ -507,6 +577,64 @@ export class RoomRuntime {
       hlsRestarts: hls.restarts,
       hlsLastError: hls.lastError,
     }
+  }
+
+  // ── 排障统计 ──────────────────────────────────────────────
+  /**
+   * 「信令全部成功、房间也有 consumer，但观众端就是没有画面」时唯一的判别性证据：
+   * - recv transport 的 iceState / dtlsState：不通就是 RTP 根本没送到浏览器；
+   * - consumer 的 byteCount / bitrate：> 0 说明 mediasoup 确实在往该会话发流；
+   * - producer 的 pliCount / firCount：> 0 说明浏览器收到了包却解不开，在反复要关键帧。
+   *
+   * 只有房间存在消费或推流关系时才由 metrics 定时器调用；任何一路 stats 失败
+   * 都不得影响主循环，因此逐路吞异常。
+   */
+  async getMediaDebugStats(): Promise<RoomDebugStats | null> {
+    const sessions = [...this.sessions.values()]
+    const producerRecords = [...this.producers.values()]
+    if (!sessions.length || !producerRecords.length) {
+      return null
+    }
+
+    const producers: StreamDebugStats[] = []
+    for (const record of producerRecords) {
+      producers.push({
+        label: `${record.kind}:${record.type}${record.virtual ? ':virtual' : ''}`,
+        producerId: record.producerId,
+        closed: record.producer.closed,
+        ...(await readStreamStats(() => record.producer.getStats())),
+      })
+    }
+
+    const sessionStats: SessionDebugStats[] = []
+    for (const session of sessions) {
+      const transport = session.recvTransport
+      const consumers: StreamDebugStats[] = []
+      for (const [producerId, bySocket] of this.producerConsumers) {
+        const consumer = bySocket.get(session.socketId)
+        if (!consumer) {
+          continue
+        }
+        consumers.push({
+          label: this.producers.get(producerId)?.type ?? 'unknown',
+          producerId,
+          closed: consumer.closed,
+          paused: consumer.paused,
+          producerPaused: consumer.producerPaused,
+          ...(await readStreamStats(() => consumer.getStats())),
+        })
+      }
+      sessionStats.push({
+        socketId: session.socketId,
+        hasPublished: session.hasPublished,
+        iceState: transport?.iceState,
+        dtlsState: transport?.dtlsState,
+        remoteTuple: tupleLabel(transport),
+        consumers,
+      })
+    }
+
+    return { roomId: this.roomId, producers, sessions: sessionStats }
   }
 
   /** 房间结束：回收全部媒体资源并停止 HLS 管道 */

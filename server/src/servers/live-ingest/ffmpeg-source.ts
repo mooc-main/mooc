@@ -29,7 +29,13 @@ export type FfmpegExitInfo = {
 /** 输出分辨率/帧率：与 HLS 旁路观感一致，且 PlainTransport 无带宽估计，必须固定 */
 const VIDEO_SIZE = '1280x720'
 const VIDEO_FPS = 30
-const VIDEO_GOP = 60
+/**
+ * 关键帧间隔 = 1 秒「素材时间」。
+ * mediasoup 的视频 consumer 在转发出第一个完整关键帧之前，一个视频包都不会发给浏览器
+ * （音频轨无此门控），所以 GOP 就是观众端接入后的最坏黑屏时长。
+ * 注意分母是素材时间：源吞吐低于实时，按墙钟算的间隔会被同比放大（见下方哨兵）。
+ */
+const VIDEO_GOP = VIDEO_FPS
 const AUDIO_KBITRATE = '128k'
 const AUDIO_SAMPLE_RATE = 48000
 const AUDIO_CHANNELS = 2
@@ -44,6 +50,14 @@ const STOP_TERM_WAIT_MS = 10_000
 const STOP_KILL_WAIT_MS = 10_000
 /** http(s) 拉流的重连最大延迟 */
 const RECONNECT_DELAY_MAX_S = 5
+/** 吞吐哨兵：已编码素材时间 / 已耗墙钟 低于该比值即判定源被拖慢 */
+const STALL_RATIO_FLOOR = 0.5
+/** 预热期不参与判定（启动、探测、首帧） */
+const STALL_WARMUP_MS = 10_000
+/** 同一次推流的饥饿告警最小间隔：源持续慢时不刷屏 */
+const STALL_WARN_THROTTLE_MS = 30_000
+/** -progress 输出的机器可读字段（单位为微秒） */
+const OUT_TIME_LINE = /^out_time_us=(-?\d+)$/
 
 /** 把进度行里的数字抹平，使 `frame= 123` 与 `frame= 456` 视为同一行用于去重 */
 function normalizeLogKey(line: string) {
@@ -191,6 +205,9 @@ export class IngestFfmpeg {
   private startedAt = 0
   private readonly lastLogAt = new Map<string, number>()
   private readonly logs: string[] = []
+  private lastStallWarnAt = 0
+  private mediaMs = 0
+  private ratio = 0
 
   constructor(
     private readonly config: IngestConfig,
@@ -209,13 +226,19 @@ export class IngestFfmpeg {
     return this.child.exitCode === null && this.child.signalCode === null
   }
 
+  /** 最新一次进度算出的吞吐比（1 = 实时）；无进度时 0 */
+  realtimeRatio() {
+    return this.ratio
+  }
+
   /** 已运行时长；未启动返回 0 */
   uptimeMs() {
     return this.startedAt ? Date.now() - this.startedAt : 0
   }
 
   args(): string[] {
-    return [...buildInputs(this.config), ...buildOutputs(this.config, this.targets)]
+    // -progress 是全局参数，必须落在第一个 -i 之前；写 stdout，由下方 handler 消费
+    return ['-progress', 'pipe:1', ...buildInputs(this.config), ...buildOutputs(this.config, this.targets)]
   }
 
   start(): void {
@@ -238,6 +261,13 @@ export class IngestFfmpeg {
       // ffmpeg 提前退出时写 stdin 会 EPIPE，必须吃掉，否则 uncaught exception 打挂 server
     })
     child.stdin?.end()
+
+    // 必须读空 stdout，否则 -progress 写满管道缓冲会把 ffmpeg 卡住
+    child.stdout?.on('data', (data: Buffer) => {
+      for (const line of data.toString().split(/[\r\n]+/)) {
+        this.handleProgressLine(line.trim())
+      }
+    })
 
     child.stderr?.on('data', (data: Buffer) => {
       for (const line of data.toString().split(/[\r\n]+/)) {
@@ -309,6 +339,53 @@ export class IngestFfmpeg {
     }
     this.exited = true
     this.onExit({ ...base, uptimeMs: this.uptimeMs(), logs: [...this.logs] })
+  }
+
+  /** 只记录进度里的已编码素材时长；判定交给 evaluateStall，避免「完全不吐进度」时永不告警 */
+  private handleProgressLine(line: string) {
+    const match = OUT_TIME_LINE.exec(line)
+    if (!match) {
+      return
+    }
+    const mediaMs = Number(match[1]) / 1000
+    if (Number.isFinite(mediaMs) && mediaMs >= 0) {
+      this.mediaMs = mediaMs
+    }
+  }
+
+  /**
+   * 吞吐哨兵，由 supervisor 的 tick 周期调用。
+   *
+   * 源被网络拖慢时 ffmpeg 既不退出也不报错，只是「活着但几乎不出帧」，既有健康检查看不见它；
+   * 而关键帧按素材时间间隔 → 按墙钟可能几分钟才一个 → mediasoup 一直不向浏览器转发视频包，
+   * 观众端表现为「有声音、画面全黑」，日志里一切正常。这里把它变成一条明确告警。
+   * mediaMs 为 0 即「连进度都不吐」的硬卡死，同样落告警。
+   */
+  evaluateStall(): void {
+    const wallMs = this.startedAt ? Date.now() - this.startedAt : 0
+    if (!this.startedAt || this.exited || wallMs < STALL_WARMUP_MS) {
+      return
+    }
+    const ratio = this.mediaMs / wallMs
+    this.ratio = ratio
+    if (ratio >= STALL_RATIO_FLOOR) {
+      return
+    }
+    const now = Date.now()
+    if (now - this.lastStallWarnAt < STALL_WARN_THROTTLE_MS) {
+      return
+    }
+    this.lastStallWarnAt = now
+    logger.warn({
+      message: 'live ingest source starved',
+      roomId: this.config.roomId,
+      pid: this.child?.pid,
+      source: this.config.source || '(lavfi testsrc2)',
+      mediaSeconds: +(this.mediaMs / 1000).toFixed(1),
+      wallSeconds: +(wallMs / 1000).toFixed(1),
+      realtimeRatio: +ratio.toFixed(3),
+      hint: '源吞吐远低于实时，关键帧间隔按墙钟被同比放大，观众端表现为只有声音没有画面；改用本地文件或把 LIVE_INGEST_SOURCE 留空走内置 lavfi 源',
+    })
   }
 
   private handleStderrLine(line: string) {

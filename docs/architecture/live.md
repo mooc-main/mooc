@@ -59,6 +59,8 @@ web(学员端 观众 SSR) ──────┘        │
 ```
 websocket/index.ts     Socket.IO 创建（无鉴权，live 仅校验 query.roomId 非空）；
                        configure({onWorkerDied: closeAll})；SIGINT/SIGTERM 生命周期；30s metrics 上报
+                       （含 `live room media stats`：逐 producer/consumer 的 byteCount/bitrate/pliCount
+                       与逐 session 的 iceState/dtlsState/iceSelectedTuple，仅在有推流或消费关系时输出）
         ├─ /ws/live  websocket/live.ts     信令网关：只做 payload 解析→调 RoomRuntime→统一 ack
         ├─ /ws/chat  （聊天，Redis List 历史）
 websocket/ws-ack.ts    WsAck 信封 {success,data?,error?,code?}；onWithAck 保证"传了回调必被调用"、
@@ -81,15 +83,18 @@ media-pipeline/ffmpeg-process.ts 进程+目录+日志封装（见 3.2）
 live-ingest/index.ts   常驻自动推流的对外入口 startLiveIngest/stopLiveIngest/getLiveIngestStatus；
                        进程内 setInterval + timer.unref()，随 server 启停（挂在 websocket/index.ts）
 live-ingest/config.ts  LIVE_INGEST_* → IngestConfig；未启用或房间 ID 空返回 null（调用方不注册 timer）；
-                       resolveSourceKind() 判 file/url/lavfi，isVodUrl() 判在线点播型
+                       resolveSourceKind() 判 file/url/lavfi，isVodUrl() 判在线点播型；
+                       env 逐键静态快照 + 运行期回落（动态 process.env[key] 在 dist 恒 undefined，见 runtime.md）
 live-ingest/ingestor.ts IngestSupervisor：tick 幂等健康检查 + 修复（缺素材跳过、真人推流撤流置 deferred、
                        会话残缺整代重建）；每轨一条 createPlainTransport(comedia:true) → produce →
                        addIngestedProducer；退避 1s/3s/9s 用尽进 error 并停止重试
 live-ingest/ffmpeg-source.ts IngestFfmpeg：把素材转成 RTP 推给 PlainTransport 本地端口（每轨一个 -f rtp 输出）；
-                       SIGTERM→10s→SIGKILL 有界停止、stderr 去重 tail 20 随退出信息落日志
+                       SIGTERM→10s→SIGKILL 有界停止、stderr 去重 tail 20 随退出信息落日志；
+                       视频 -g 30（1 秒素材时间一个关键帧）；-progress pipe:1 读 out_time_us 算吞吐比
+                       （已编码素材时间/墙钟，预热 10s 后低于 0.5 每 30s 告警一次 live ingest source starved）
 live-ingest/rtp-params.ts 钉死 PT/SSRC 的 rtpParameters 构造（video 96 / audio 111、opus channels:2、
                        h264 profile-level-id 4d0032、headerExtensions 留空）
-live-ingest/types.ts   IngestConfig / IngestState(idle→starting→ingesting|deferred|error→stopped) / IngestTrack / IngestStatus
+live-ingest/types.ts   IngestConfig / IngestState(idle→starting→ingesting|deferred|error→stopped) / IngestTrack / IngestStatus（含 realtimeRatio 吞吐比）
 utils/visiblePort.ts   UDP 端口三工具：isUdpPortListening(ICMP 探测)/reserveUdpPortBlock(原子认领段+进程内
                        reservedPorts 表)/waitForUdpPortBound(等其他进程 bind)；红线：禁用 bind 探测
 app.ts                 /hls 静态挂 tmp/hls，whiteList 免鉴权；setHeaders：.m3u8 no-cache / 其他(.ts) no-store

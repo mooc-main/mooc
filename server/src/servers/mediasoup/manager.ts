@@ -65,6 +65,17 @@ const MEDIA_CODECS: NonNullable<RouterOptions['mediaCodecs']> = [
 const RTC_MIN_PORT = 20000
 const RTC_MAX_PORT = 39999
 
+/**
+ * worker 进入 running 状态的等待上限。
+ *
+ * mediasoup 3.19 的 `createWorker()` 只等子进程首条 WORKER_RUNNING 通知，**自身没有超时**：
+ * 子进程 spawn 成功却卡住（二进制架构不符 / 缺可执行位 / seccomp 拦 syscall 等）时 Promise 永不 settle。
+ * 本类把进行中的创建缓存在 `workerCreating` 上，一次卡住 = 整个进程再也不会重新尝试建 worker，
+ * 所有房间的 `getRtpCapabilities` 一起挂到前端超时，且服务端一条错误日志都不落。
+ * 硬超时把「静默挂死」换成可观测失败，并保证缓存一定被清掉。
+ */
+const WORKER_READY_TIMEOUT_MS = 10_000
+
 export type MediasoupManagerOptions = {
   /** worker 异常退出时的回调（用于降级清理房间） */
   onWorkerDied?: (error: Error) => void | Promise<void>
@@ -171,6 +182,49 @@ class MediasoupManager {
     logger.info({ message: 'mediasoup worker closed' })
   }
 
+  /**
+   * 建 worker，带 WORKER_READY_TIMEOUT_MS 兜底（见该常量注释）。
+   * 超时后才成功返回的 worker 会被立即回收，不产生孤儿子进程。
+   */
+  private spawnWorker(): Promise<mediasoup.types.Worker> {
+    return new Promise<mediasoup.types.Worker>((resolve, reject) => {
+      let settled = false
+      const fail = (error: Error) => {
+        if (settled) {
+          return
+        }
+        settled = true
+        clearTimeout(timer)
+        reject(error)
+      }
+      const timer = setTimeout(() => {
+        logger.error({
+          message: 'mediasoup worker not ready',
+          timeoutMs: WORKER_READY_TIMEOUT_MS,
+          hint: '查 mediasoup-worker 二进制架构/可执行位、seccomp 是否拦 syscall、RTC 端口段是否被占',
+        })
+        fail(new Error(`mediasoup worker did not become ready in ${WORKER_READY_TIMEOUT_MS}ms`))
+      }, WORKER_READY_TIMEOUT_MS)
+      timer.unref()
+
+      mediasoup
+        .createWorker({ logLevel: 'warn', rtcMinPort: RTC_MIN_PORT, rtcMaxPort: RTC_MAX_PORT })
+        .then((worker) => {
+          if (settled) {
+            // 已按超时失败：慢启动真成功的 worker 必须回收，否则子进程泄漏
+            worker.close()
+            return
+          }
+          settled = true
+          clearTimeout(timer)
+          resolve(worker)
+        })
+        .catch((error: unknown) => {
+          fail(error instanceof Error ? error : new Error(String(error)))
+        })
+    })
+  }
+
   private async ensureWorker(): Promise<mediasoup.types.Worker> {
     if (this.worker && !this.worker.closed) {
       return this.worker
@@ -179,8 +233,7 @@ class MediasoupManager {
       return this.workerCreating
     }
 
-    this.workerCreating = mediasoup
-      .createWorker({ logLevel: 'warn', rtcMinPort: RTC_MIN_PORT, rtcMaxPort: RTC_MAX_PORT })
+    this.workerCreating = this.spawnWorker()
       .then((worker) => {
         this.worker = worker
         this.workerCreating = undefined

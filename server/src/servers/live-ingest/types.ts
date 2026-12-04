@@ -67,6 +67,8 @@ export type IngestStatus = {
   failures: number
   restarts: number
   audioDegraded: boolean
+  /** ffmpeg 已编码素材时间 / 已耗墙钟，1 = 实时；明显小于 1 说明源被拖慢（观众端会黑屏只有声音） */
+  realtimeRatio?: number
   lastError?: string
   lastErrorLogs?: string[]
   startedAt?: string

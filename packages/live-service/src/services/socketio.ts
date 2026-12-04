@@ -325,9 +325,50 @@ function isAckEnvelope(value: unknown): value is WsAck {
 }
 
 /**
+ * 等信令连接就绪，之后才开始 ack 计时。
+ *
+ * `ioConnect()` 在 `io()` 之后紧接着发信令，此刻 socket 多半还没连上。旧实现从 emit 那一刻就起
+ * 10s 计时，transport 握手与重连退避会把预算全吃光，报出误导性的「xxx 响应超时」——服务端其实
+ * 没收到这个请求，排障方向会被整个带偏（曾据此去查 mediasoup）。
+ *
+ * 只等不判死：首次 `connect_error` 后 socket.io 仍会自行退避重连并可能成功，所以不能拿它当终态
+ * reject（那会砍掉本来会成功的重试）。这里记录最后一次失败原因，超时才连带原因一起抛。
+ */
+function waitForConnect(socket: Socket, timeoutMs: number): Promise<void> {
+  if (socket.connected) {
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve, reject) => {
+    let lastError = ''
+    const cleanup = () => {
+      clearTimeout(timer)
+      socket.off('connect', onConnect)
+      socket.off('connect_error', onConnectError)
+    }
+    function onConnect() {
+      cleanup()
+      resolve()
+    }
+    function onConnectError(err: unknown) {
+      lastError = err instanceof Error ? err.message : String(err)
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new WsRequestError(
+        `信令连接未建立：${Math.round(timeoutMs / 1000)}s 内未完成 connect${lastError ? `（最后一次失败：${lastError}）` : ''}`,
+        'NOT_CONNECTED',
+      ))
+    }, timeoutMs)
+    socket.once('connect', onConnect)
+    socket.on('connect_error', onConnectError)
+  })
+}
+
+/**
  * 发起一次带 ack 的请求：
- * 1. 解包服务端信封，成功返回 data，失败抛出 WsRequestError
- * 2. 超时兜底，避免服务端未回调时 Promise 永久挂起
+ * 1. 先等连接就绪（见 waitForConnect），再开始 ack 计时
+ * 2. 解包服务端信封，成功返回 data，失败抛出 WsRequestError
+ * 3. 超时兜底，避免服务端未回调时 Promise 永久挂起
  */
 export function requestWs<T>(
   socket: Socket,
@@ -336,28 +377,39 @@ export function requestWs<T>(
   data?: Record<string, any>,
   timeoutMs = DEFAULT_ACK_TIMEOUT,
 ): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
+  return waitForConnect(socket, timeoutMs).then(() => new Promise<T>((resolve, reject) => {
     let settled = false
-    const timer = setTimeout(() => {
-      if (settled) return
+    const finish = (fn: () => void) => {
+      if (settled) {
+        return
+      }
       settled = true
-      reject(new WsRequestError(`${event} 响应超时`, 'TIMEOUT'))
+      clearTimeout(timer)
+      fn()
+    }
+    const timer = setTimeout(() => {
+      finish(() => reject(new WsRequestError(`${event} 响应超时`, 'TIMEOUT')))
     }, timeoutMs)
 
     socket.emit(event, data, (ack: unknown) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (isAckEnvelope(ack)) {
-        if (!ack.success) {
-          reject(new WsRequestError(ack.error ?? `${event} 请求失败`, ack.code))
-          return
-        }
-        resolve(ack.data as T)
+      // socket.io 的重试队列与 _clearAcks 会把 Error 作为首个实参回调（连接断开、重试耗尽）。
+      // 旧实现把它当裸数据 resolve，调用方拿到一个 Error 对象而不是异常，故障被推迟到 device.load
+      if (ack instanceof Error) {
+        finish(() => reject(new WsRequestError(`${event} 请求未送达：${ack.message}`, 'NOT_DELIVERED')))
         return
       }
-      resolve(ack as T)
+      finish(() => {
+        if (isAckEnvelope(ack)) {
+          if (!ack.success) {
+            reject(new WsRequestError(ack.error ?? `${event} 请求失败`, ack.code))
+            return
+          }
+          resolve(ack.data as T)
+          return
+        }
+        resolve(ack as T)
+      })
     })
-  })
+  }))
 }
 

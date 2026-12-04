@@ -52,7 +52,7 @@ type WsAck<T>  = { success: boolean; data?: T; error?: string; code?: WsAckCode 
 服务端：`server/src/servers/websocket/ws-ack.ts`（`export type WsAckCode` / `WsAck`）
 客户端：`packages/live-service/src/services/socketio.ts`（`export type WsAck<T>`，**无 `WsAckCode` 导出**）
 
-客户端 `requestWs` 额外保证：10s 超时 + 非信封响应向后兼容 + 失败抛 `WsRequestError`（`code` 透传）。
+客户端 `requestWs` 额外保证：先等 `connect`（上限 10s，未连上抛 `NOT_CONNECTED`，不把握手时间算进 ack 超时）→ 10s ack 超时 + ack 位回传 `Error` 判为失败（`NOT_DELIVERED`）+ 非信封响应向后兼容 + 失败抛 `WsRequestError`（`code` 透传）。
 `WsRequestError` 只在客户端存在（服务端不抛）。
 🔴 改信封形状 = 同时改上面两个文件 + 本表 = **T2**。
 

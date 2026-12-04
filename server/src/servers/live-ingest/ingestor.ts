@@ -137,6 +137,8 @@ export class IngestSupervisor {
           this.restarts = 0
           this.gaveUp = false
         }
+        // 进程活着但源被拖慢/卡住不会命中上面任何一条判据，单独评一次吞吐
+        this.session.ffmpeg.evaluateStall()
         return
       }
       logger.warn({
@@ -439,6 +441,7 @@ export class IngestSupervisor {
       failures: this.failures,
       restarts: this.restarts,
       audioDegraded: this.audioDegraded,
+      realtimeRatio: this.session ? +this.session.ffmpeg.realtimeRatio().toFixed(3) : undefined,
       lastError: this.lastError,
       lastErrorLogs: this.lastErrorLogs.length ? this.lastErrorLogs : undefined,
       startedAt: this.startedAt,

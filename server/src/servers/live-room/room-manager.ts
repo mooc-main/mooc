@@ -60,6 +60,13 @@ class LiveRoomManager {
   metrics(): RoomMetrics[] {
     return [...this.rooms.values()].map((room) => room.getMetrics())
   }
+
+  /** 排障用逐会话/逐流统计；无消费关系的房间自动跳过 */
+  async debugStats() {
+    const rooms = [...this.rooms.values()]
+    const stats = await Promise.all(rooms.map((room) => room.getMediaDebugStats()))
+    return stats.filter((item): item is NonNullable<typeof item> => item !== null)
+  }
 }
 
 export const liveRoomManager = new LiveRoomManager()
@@ -81,6 +88,17 @@ export function startRoomMetricsReporter(intervalMs = 30_000) {
       roomCount: rooms.length,
       rooms,
     })
+    // 媒体面统计单独一条：只在真的有人在消费时才输出，避免常态日志噪声
+    void liveRoomManager
+      .debugStats()
+      .then((details) => {
+        if (details.length) {
+          logger.info({ message: 'live room media stats', rooms: details })
+        }
+      })
+      .catch((error: Error) => {
+        logger.warn({ message: 'live room media stats failed', error: error.message })
+      })
   }, intervalMs)
   metricsTimer.unref()
 }

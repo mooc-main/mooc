@@ -29,8 +29,76 @@ const MIN_INTERVAL_MS = 1000
 const DEFAULT_MAX_BITRATE = 3_000_000
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000
 
-function readString(key: string, fallback = ''): string {
-  const raw = process.env[key]
+/**
+ * `LIVE_INGEST_*` 键清单，与 `server/vite.config.mts` 的前缀内联对齐。
+ * 新增键必须同时登记在这里，否则 dist 下读不到（见 docs/notes/0005 后果 1）。
+ */
+const INGEST_ENV_KEYS = [
+  'LIVE_INGEST_ENABLED',
+  'LIVE_INGEST_ROOM_ID',
+  'LIVE_INGEST_SOURCE',
+  'LIVE_INGEST_FFMPEG',
+  'LIVE_INGEST_VIDEO_TYPE',
+  'LIVE_INGEST_AUDIO_TYPE',
+  'LIVE_INGEST_INTERVAL_MS',
+  'LIVE_INGEST_LOOP',
+  'LIVE_INGEST_ONLINE_LOOP',
+  'LIVE_INGEST_CONNECT_TIMEOUT_MS',
+  'LIVE_INGEST_PUSH_AUDIO',
+  'LIVE_INGEST_MAX_BITRATE',
+  'LIVE_INGEST_DEFER_TO_REAL',
+] as const
+
+/** 运行期环境变量。经 `globalThis` 取，避开 define 的静态替换（构建期没给值的键仍可部署时注入） */
+function runtimeEnv(): Record<string, string | undefined> {
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+  return proc?.env ?? {}
+}
+
+/**
+ * 解析 env：构建期内联值优先，空值/未内联的键退回运行期环境变量。
+ *
+ * 逐键**静态**写 `process.env.LIVE_INGEST_*` 是硬要求：rollup 只替换静态成员访问，
+ * 动态的 `process.env[key]` 在产物里会变成 `define_process_env_default[key]`（空对象，恒 undefined），
+ * 于是 dist 下自动推流整个不生效——机制与实测见 docs/notes/0005 后果 1。
+ * 必须在 dotenv 之后调用，故取函数形态而非模块级常量。
+ */
+function readIngestEnv(): { values: Record<string, string | undefined>; inlinedKeys: string[] } {
+  const runtime = runtimeEnv()
+  const baked: Record<string, string | undefined> = {
+    LIVE_INGEST_ENABLED: process.env.LIVE_INGEST_ENABLED,
+    LIVE_INGEST_ROOM_ID: process.env.LIVE_INGEST_ROOM_ID,
+    LIVE_INGEST_SOURCE: process.env.LIVE_INGEST_SOURCE,
+    LIVE_INGEST_FFMPEG: process.env.LIVE_INGEST_FFMPEG,
+    LIVE_INGEST_VIDEO_TYPE: process.env.LIVE_INGEST_VIDEO_TYPE,
+    LIVE_INGEST_AUDIO_TYPE: process.env.LIVE_INGEST_AUDIO_TYPE,
+    LIVE_INGEST_INTERVAL_MS: process.env.LIVE_INGEST_INTERVAL_MS,
+    LIVE_INGEST_LOOP: process.env.LIVE_INGEST_LOOP,
+    LIVE_INGEST_ONLINE_LOOP: process.env.LIVE_INGEST_ONLINE_LOOP,
+    LIVE_INGEST_CONNECT_TIMEOUT_MS: process.env.LIVE_INGEST_CONNECT_TIMEOUT_MS,
+    LIVE_INGEST_PUSH_AUDIO: process.env.LIVE_INGEST_PUSH_AUDIO,
+    LIVE_INGEST_MAX_BITRATE: process.env.LIVE_INGEST_MAX_BITRATE,
+    LIVE_INGEST_DEFER_TO_REAL: process.env.LIVE_INGEST_DEFER_TO_REAL,
+  }
+  const values: Record<string, string | undefined> = {}
+  const inlinedKeys: string[] = []
+  for (const key of INGEST_ENV_KEYS) {
+    const value = baked[key]
+    // dev（tsx）下内联值就是运行期值，两者相等 → 不计入 inlined；只有真正烘焙进产物的键才列出来
+    if (value?.trim()) {
+      values[key] = value
+      if (value !== runtime[key]) {
+        inlinedKeys.push(key)
+      }
+    } else {
+      values[key] = runtime[key]
+    }
+  }
+  return { values, inlinedKeys }
+}
+
+function readString(env: Record<string, string | undefined>, key: string, fallback = ''): string {
+  const raw = env[key]
   if (typeof raw !== 'string') {
     return fallback
   }
@@ -39,8 +107,8 @@ function readString(key: string, fallback = ''): string {
 }
 
 /** 未设置即 true；显式 'false' / '0' / 'off' 才为 false */
-function readFlag(key: string, fallback: boolean): boolean {
-  const raw = process.env[key]
+function readFlag(env: Record<string, string | undefined>, key: string, fallback: boolean): boolean {
+  const raw = env[key]
   if (typeof raw !== 'string' || !raw.trim()) {
     return fallback
   }
@@ -55,8 +123,8 @@ function readFlag(key: string, fallback: boolean): boolean {
   return fallback
 }
 
-function readInt(key: string, fallback: number, min: number): number {
-  const raw = process.env[key]
+function readInt(env: Record<string, string | undefined>, key: string, fallback: number, min: number): number {
+  const raw = env[key]
   if (!raw?.trim()) {
     return fallback
   }
@@ -89,8 +157,8 @@ export function resolveSourceKind(source: string): IngestSourceKind {
   return 'file'
 }
 
-function readVideoType(): string {
-  const value = readString('LIVE_INGEST_VIDEO_TYPE', 'camera')
+function readVideoType(env: Record<string, string | undefined>): string {
+  const value = readString(env, 'LIVE_INGEST_VIDEO_TYPE', 'camera')
   if (!VIDEO_TYPES.includes(value)) {
     logger.warn({
       message: 'live ingest config: video type not supported by player, falling back',
@@ -103,8 +171,8 @@ function readVideoType(): string {
   return value
 }
 
-function readAudioType(): string {
-  const value = readString('LIVE_INGEST_AUDIO_TYPE', 'microphone')
+function readAudioType(env: Record<string, string | undefined>): string {
+  const value = readString(env, 'LIVE_INGEST_AUDIO_TYPE', 'microphone')
   if (!AUDIO_TYPES.includes(value)) {
     logger.warn({
       message: 'live ingest config: audio type not supported by player, falling back',
@@ -125,36 +193,46 @@ function readAudioType(): string {
  * - 打开了但 `LIVE_INGEST_ROOM_ID` 为空 —— 只 warn，不猜房间。
  *
  * 缺配置即取安全默认值，键表见计划 247 §7 / 248 §3。
+ * 值来源见 readIngestEnv()：dev 走 .env（dotenv），dist 走 vite define 构建期内联 + 运行期回落。
  */
 export function readIngestConfig(): IngestConfig | null {
-  if (!readFlag('LIVE_INGEST_ENABLED', false)) {
-    logger.info({ message: 'live ingest disabled', reason: 'LIVE_INGEST_ENABLED not true' })
+  const { values: env, inlinedKeys } = readIngestEnv()
+
+  if (!readFlag(env, 'LIVE_INGEST_ENABLED', false)) {
+    logger.info({
+      message: 'live ingest disabled',
+      reason: 'LIVE_INGEST_ENABLED not true',
+      inlinedKeys: inlinedKeys.length ? inlinedKeys : undefined,
+    })
     return null
   }
 
-  const roomId = readString('LIVE_INGEST_ROOM_ID')
+  const roomId = readString(env, 'LIVE_INGEST_ROOM_ID')
   if (!roomId) {
-    logger.warn({ message: 'live ingest enabled but LIVE_INGEST_ROOM_ID is empty, staying idle' })
+    logger.warn({
+      message: 'live ingest enabled but LIVE_INGEST_ROOM_ID is empty, staying idle',
+      inlinedKeys: inlinedKeys.length ? inlinedKeys : undefined,
+    })
     return null
   }
 
-  const source = readString('LIVE_INGEST_SOURCE')
+  const source = readString(env, 'LIVE_INGEST_SOURCE')
   const sourceKind = resolveSourceKind(source)
-  const intervalMs = readInt('LIVE_INGEST_INTERVAL_MS', DEFAULT_INTERVAL_MS, MIN_INTERVAL_MS)
-  const maxBitrate = readInt('LIVE_INGEST_MAX_BITRATE', DEFAULT_MAX_BITRATE, 100_000)
-  const connectTimeoutMs = readInt('LIVE_INGEST_CONNECT_TIMEOUT_MS', DEFAULT_CONNECT_TIMEOUT_MS, 1_000)
-  const loop = readFlag('LIVE_INGEST_LOOP', true)
-  const onlineLoop = readFlag('LIVE_INGEST_ONLINE_LOOP', true)
-  const pushAudio = readFlag('LIVE_INGEST_PUSH_AUDIO', true)
-  const deferToReal = readFlag('LIVE_INGEST_DEFER_TO_REAL', true)
-  const ffmpegBin = readString('LIVE_INGEST_FFMPEG', 'ffmpeg')
+  const intervalMs = readInt(env, 'LIVE_INGEST_INTERVAL_MS', DEFAULT_INTERVAL_MS, MIN_INTERVAL_MS)
+  const maxBitrate = readInt(env, 'LIVE_INGEST_MAX_BITRATE', DEFAULT_MAX_BITRATE, 100_000)
+  const connectTimeoutMs = readInt(env, 'LIVE_INGEST_CONNECT_TIMEOUT_MS', DEFAULT_CONNECT_TIMEOUT_MS, 1_000)
+  const loop = readFlag(env, 'LIVE_INGEST_LOOP', true)
+  const onlineLoop = readFlag(env, 'LIVE_INGEST_ONLINE_LOOP', true)
+  const pushAudio = readFlag(env, 'LIVE_INGEST_PUSH_AUDIO', true)
+  const deferToReal = readFlag(env, 'LIVE_INGEST_DEFER_TO_REAL', true)
+  const ffmpegBin = readString(env, 'LIVE_INGEST_FFMPEG', 'ffmpeg')
 
   const config: IngestConfig = {
     roomId,
     source,
     sourceKind,
-    videoType: readVideoType(),
-    audioType: readAudioType(),
+    videoType: readVideoType(env),
+    audioType: readAudioType(env),
     intervalMs: Math.max(intervalMs, MIN_INTERVAL_MS),
     loop,
     pushAudio,
@@ -178,6 +256,8 @@ export function readIngestConfig(): IngestConfig | null {
 
   logger.info({
     message: 'live ingest config loaded',
+    // inlinedKeys 非空 = 值来自构建期内联（dist）；缺省 = 全部来自运行期环境变量（dev）
+    inlinedKeys: inlinedKeys.length ? inlinedKeys : undefined,
     roomId: config.roomId,
     sourceKind: config.sourceKind,
     source: config.source || '(lavfi testsrc2)',

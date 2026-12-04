@@ -21,6 +21,7 @@
 7. `tsx watch` 改 `server/**` 会热重载**清空房间态**——复测直播必须重开屏幕共享。
 8. `server/tsconfig.json` 已 exclude `tmp`（分片二进制勿入编译）。日志 `server/logs/` 为 **UTC**（本地 +8）。
 9. ESM 项目：内部 import 写**带 `.ts` 后缀**的路径（如 `./app.ts`），这是本项目惯例，不是错误。
+10. **`dist/` 读不到未内联的环境变量**：rollup 只替换静态 `process.env.X`，动态 `process.env[key]` 在产物里是空对象。新增 env 键必须①写进 `server/.env.production`（键要列全，缺项会从构建机 `.env` 抄进产物）②在读取处用静态成员访问。构建期内联的取舍见 `docs/notes/0005` 后果 1。
 
 ## 常用命令
 
@@ -30,7 +31,7 @@
 | `pnpm server:build` / `pnpm server:start` | 构建 / 运行 `dist/server.mjs` |
 | `pnpm server:lint` | ESLint（`--ext .ts,.tsx`） |
 
-环境变量：`PORT`、`WEBRTC_TRANSPORT_IP`（对外宣告地址，部署必查）、`MONGO_URI`、七牛 `QINNIU_ASSESSKEY` / `QINNIU_SECRETKEY` / `QINIU_URL`。
+环境变量清单见 `docs/architecture/runtime.md`；部署值在 `server/.env.production`，`vite build` 时内联进 `dist`（改值须重新 build）。
 
 ## 本目录文档指针
 
