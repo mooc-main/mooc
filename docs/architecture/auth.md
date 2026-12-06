@@ -1,6 +1,6 @@
 # 架构：认证与授权（现状）
 
-> 类型：**architecture / 现状**。最后核对：2026-12-02。
+> 类型：**architecture / 现状**。最后核对：2026-12-06。
 > 依据：`server/src/middleware/jwt/index.ts`、`server/src/middleware/permissionAuth.ts`、`server/src/services/permission.ts`、
 > `server/src/routers/index.ts`、`web/src/middleware.ts`、`web/src/middlewares/jwt/index.ts`、`agents/router/common/auth.py`。
 
@@ -9,8 +9,8 @@
 | 项 | 值 | 出处 |
 |---|---|---|
 | 算法 | **RS256**（非对称） | `server/src/middleware/jwt/index.ts` |
-| 载荷 | `{ data: <userId>, exp: now + 60*60*12 }` | 同上（`generateToken`） |
-| 有效期 | **12 小时**，无 refresh 机制 | 同上 |
+| 载荷 | `{ data: <userId>, exp: now + 60*60*24 }` | 同上（`generateToken`） |
+| 有效期 | **24 小时**，无 refresh 机制 | 同上 |
 | 载体 | Cookie 名 **`authorization`** | `req.cookies.authorization` |
 | 兜底 | web 侧还接受 `Authorization` 头 | `web/src/middlewares/jwt/index.ts` |
 | 密钥文件 | `server/src/middleware/jwt/pem/{private,public}_key.pem`、`web/src/middlewares/jwt/pem/…` | **两组 PEM 均被 git 跟踪** |
@@ -101,7 +101,7 @@ matcher: ['/api/auth/user', '/api/auth/logout', '/api/ai-learn/:path*']
 | Next | `POST /api/auth/login` | 同上逻辑，`connectDB()` + `mdaction.findOneDoc(User,…)` 直连 Mongo | 失败 **401**；取 `userInfo.toObject()?._id`；`response.cookies.set` |
 | Next | `GET /api/auth/logout` | `cookies.set('authorization', null, {maxAge:0})` | 只清 cookie，不通知 Express |
 | Next | `GET /api/auth/user` | 读中间件注入的 `userId` 头 → 查库 | 无 token 即 403 |
-| Next | `POST /api/auth/user/service` | 由 body 里的 `token` 直接 `parseToken` 换用户信息 | **不经 middleware matcher**，等于任何持 token 者可查用户 |
+| Next | `POST /api/auth/user/service` | 由 body 里的 `token` 直接 `parseToken` 换用户信息；无效/过期返回 **401** | **不经 middleware matcher**，等于任何持 token 者可查用户 |
 
 两侧 cookie 均为 `maxAge: 24*60*60*1000`（24h）+ `httpOnly: true`，
-但 JWT 自身 `exp` 是 **12h** —— cookie 存活期是令牌的两倍，属既有不一致（不是笔误，改动会让「已登录但 403」的行为变化，需用户确认）。
+JWT 自身 `exp` 同为 **24h**，与 cookie 存活期一致。

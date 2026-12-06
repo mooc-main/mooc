@@ -83,6 +83,6 @@ links:
 | [0002](./0002-live-media-port-and-readiness.md) | 直播媒体端口分段与 HLS 真就绪判据 | implemented | server/live-media | 5 条红线均来自线上事故 |
 | [0003](./0003-agent-context-layering.md) | Agent 上下文分层与摘要策略 | implemented | agents/context | 迁移自 `agents/docs/`，含 7 条内嵌 ADR |
 | [0004](./0004-context-optimization-rollout-plan.md) | Agent 上下文优化实施计划（已落地，转为归档） | archived | agents/context | 实施计划而非决策，被 0003 取代；禁止据其改代码 |
-| [0005](./0005-live-ingest-resident-push.md) | 常驻自动推流走 server 进程内 timer + ffmpeg 推 RTP | proposed | server/live-ingest | 选型待用户确认；开关仅 dev 生效 |
+| [0005](./0005-live-ingest-resident-push.md) | 常驻自动推流走 server 进程内 timer + ffmpeg 推 RTP | proposed | server/live-ingest | 选型待用户确认；LIVE_INGEST_* 构建期内联，改 env 需重新 build |
 | [0006](./0006-doc-gate-ratchet-and-budgets.md) | 文档门禁走基线棘轮 + CJK 上下文预算，挂在 pre-commit | implemented | repo/docs-governance | 基线只准减；预算只准降；可 --no-verify 绕过 |
 <!-- END CHECKED: notes-index -->

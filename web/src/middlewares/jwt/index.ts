@@ -48,7 +48,7 @@ function generateToken(data: string) {
   const cert = readFileSync(private_key)
   const token = jwt.sign({
     data,
-    exp: created + 60 * 60 * 12,
+    exp: created + 60 * 60 * 24,
   }, cert, {algorithm: 'RS256'})
   return token
 }

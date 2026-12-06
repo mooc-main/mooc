@@ -25,7 +25,7 @@ export async function GET() {
         .limit(3 - lives.length);
       lives = lives.concat(moreLives);
     }
-    let courses = await findDocs(Course, {}, 4, 1);
+    let courses = await findDocs(Course, { statusCode: "2" }, 4, 1);
     const instructorIds = [
       ...new Set(lives.concat(courses).map((v) => v.instructorId.toString())),
     ];

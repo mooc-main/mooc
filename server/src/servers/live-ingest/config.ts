@@ -29,8 +29,13 @@ const MIN_INTERVAL_MS = 1000
 const DEFAULT_MAX_BITRATE = 3_000_000
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000
 
-function readString(key: string, fallback = ''): string {
-  const raw = process.env[key]
+/**
+ * `LIVE_INGEST_*` 必须以字面量形式访问（`process.env.LIVE_INGEST_ENABLED`），
+ * 不能写成 `process.env[key]`：`server/vite.config.mts` 的 `define` 只替换静态表达式，
+ * 动态取值在 `dist/server.mjs` 里会退化成空对象下标访问，构建产物永远读不到 `.env.production`。
+ * 因此下列 helper 接收已经取好的 `raw`（`key` 仅 readFlag / readInt 用于日志定位）。
+ */
+function readString(raw: string | undefined, fallback = ''): string {
   if (typeof raw !== 'string') {
     return fallback
   }
@@ -39,8 +44,7 @@ function readString(key: string, fallback = ''): string {
 }
 
 /** 未设置即 true；显式 'false' / '0' / 'off' 才为 false */
-function readFlag(key: string, fallback: boolean): boolean {
-  const raw = process.env[key]
+function readFlag(raw: string | undefined, key: string, fallback: boolean): boolean {
   if (typeof raw !== 'string' || !raw.trim()) {
     return fallback
   }
@@ -55,8 +59,7 @@ function readFlag(key: string, fallback: boolean): boolean {
   return fallback
 }
 
-function readInt(key: string, fallback: number, min: number): number {
-  const raw = process.env[key]
+function readInt(raw: string | undefined, key: string, fallback: number, min: number): number {
   if (!raw?.trim()) {
     return fallback
   }
@@ -90,7 +93,7 @@ export function resolveSourceKind(source: string): IngestSourceKind {
 }
 
 function readVideoType(): string {
-  const value = readString('LIVE_INGEST_VIDEO_TYPE', 'camera')
+  const value = readString(process.env.LIVE_INGEST_VIDEO_TYPE, 'camera')
   if (!VIDEO_TYPES.includes(value)) {
     logger.warn({
       message: 'live ingest config: video type not supported by player, falling back',
@@ -104,7 +107,7 @@ function readVideoType(): string {
 }
 
 function readAudioType(): string {
-  const value = readString('LIVE_INGEST_AUDIO_TYPE', 'microphone')
+  const value = readString(process.env.LIVE_INGEST_AUDIO_TYPE, 'microphone')
   if (!AUDIO_TYPES.includes(value)) {
     logger.warn({
       message: 'live ingest config: audio type not supported by player, falling back',
@@ -127,27 +130,27 @@ function readAudioType(): string {
  * 缺配置即取安全默认值，键表见计划 247 §7 / 248 §3。
  */
 export function readIngestConfig(): IngestConfig | null {
-  if (!readFlag('LIVE_INGEST_ENABLED', false)) {
+  if (!readFlag(process.env.LIVE_INGEST_ENABLED, 'LIVE_INGEST_ENABLED', false)) {
     logger.info({ message: 'live ingest disabled', reason: 'LIVE_INGEST_ENABLED not true' })
     return null
   }
 
-  const roomId = readString('LIVE_INGEST_ROOM_ID')
+  const roomId = readString(process.env.LIVE_INGEST_ROOM_ID)
   if (!roomId) {
     logger.warn({ message: 'live ingest enabled but LIVE_INGEST_ROOM_ID is empty, staying idle' })
     return null
   }
 
-  const source = readString('LIVE_INGEST_SOURCE')
+  const source = readString(process.env.LIVE_INGEST_SOURCE)
   const sourceKind = resolveSourceKind(source)
-  const intervalMs = readInt('LIVE_INGEST_INTERVAL_MS', DEFAULT_INTERVAL_MS, MIN_INTERVAL_MS)
-  const maxBitrate = readInt('LIVE_INGEST_MAX_BITRATE', DEFAULT_MAX_BITRATE, 100_000)
-  const connectTimeoutMs = readInt('LIVE_INGEST_CONNECT_TIMEOUT_MS', DEFAULT_CONNECT_TIMEOUT_MS, 1_000)
-  const loop = readFlag('LIVE_INGEST_LOOP', true)
-  const onlineLoop = readFlag('LIVE_INGEST_ONLINE_LOOP', true)
-  const pushAudio = readFlag('LIVE_INGEST_PUSH_AUDIO', true)
-  const deferToReal = readFlag('LIVE_INGEST_DEFER_TO_REAL', true)
-  const ffmpegBin = readString('LIVE_INGEST_FFMPEG', 'ffmpeg')
+  const intervalMs = readInt(process.env.LIVE_INGEST_INTERVAL_MS, 'LIVE_INGEST_INTERVAL_MS', DEFAULT_INTERVAL_MS, MIN_INTERVAL_MS)
+  const maxBitrate = readInt(process.env.LIVE_INGEST_MAX_BITRATE, 'LIVE_INGEST_MAX_BITRATE', DEFAULT_MAX_BITRATE, 100_000)
+  const connectTimeoutMs = readInt(process.env.LIVE_INGEST_CONNECT_TIMEOUT_MS, 'LIVE_INGEST_CONNECT_TIMEOUT_MS', DEFAULT_CONNECT_TIMEOUT_MS, 1_000)
+  const loop = readFlag(process.env.LIVE_INGEST_LOOP, 'LIVE_INGEST_LOOP', true)
+  const onlineLoop = readFlag(process.env.LIVE_INGEST_ONLINE_LOOP, 'LIVE_INGEST_ONLINE_LOOP', true)
+  const pushAudio = readFlag(process.env.LIVE_INGEST_PUSH_AUDIO, 'LIVE_INGEST_PUSH_AUDIO', true)
+  const deferToReal = readFlag(process.env.LIVE_INGEST_DEFER_TO_REAL, 'LIVE_INGEST_DEFER_TO_REAL', true)
+  const ffmpegBin = readString(process.env.LIVE_INGEST_FFMPEG, 'ffmpeg')
 
   const config: IngestConfig = {
     roomId,

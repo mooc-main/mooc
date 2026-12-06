@@ -58,7 +58,7 @@ links:
 
 ## 后果与红线
 
-1. **开关只在 `pnpm server:dev` 下生效。** `server/vite.config.mts` 的 `define` 只逐键内联了 6 个变量，其余 `process.env.X` 被 rollup 换成 `define_process_env_default`（产物里是 `{}`），于是 dist 下 `LIVE_INGEST_*` **恒为未设置**，改 `.env` 完全无效。要让 dist 生效必须把键补进 `define`（属构建期内联，改配置就得重新 build）。
+1. **配置走构建期内联，改 `.env` 必须重新 build。** rollup 只替换 `define` 里显式声明的静态表达式：未声明的键、以及 `process.env[key]` 这类动态写法，都会被换成 `define_process_env_default`（产物里是 `{}`），dist 下 `LIVE_INGEST_*` 恒为未设置——部署后「自动直播没了」就是这个原因（实测踩过）。现在的做法：`server/vite.config.mts` 用 `liveIngestEnvKeys` 逐键内联（仅当该键在 env 文件里出现过才内联，缺键保留运行时读取），`config.ts` 全部改成静态 `process.env.LIVE_INGEST_XXX` 取值。代价是**改 `server/.env.production` 就得 `pnpm server:build` + 重启**；`server:dev` 走 tsx 运行时 env，不受此限。
 2. **默认必须惰性**：`LIVE_INGEST_ENABLED` 不为真 → 连 timer 都不注册，房间数、worker、ffmpeg 进程数一律不变。这是"敢在既有直播服务里加常驻任务"的前提。
 3. **注入流是 virtual，不参与会话生命周期**：任何新增的按会话清理逻辑都必须先想清楚是否要豁免 `virtual`，否则会把常驻流连坐停掉。
 4. **退避阶梯用尽即放弃**（`error` 态只打低频日志，不再制造 transport），直到真人让位循环清零或进程重启。这是刻意取舍：宁可停流，不要在配置错误的源上无限重建、把 worker 端口段刷穿。

@@ -18,9 +18,7 @@ export async function getAuthUserInfo(): Promise<UserType | undefined> {
   if(!token) {
     return undefined
   }
-  return request.post('/api/auth/user/service',{token}).then(res => {
-    return res.data
-  })
+  return request.post('/api/auth/user/service', { token }).then(res => res?.data as UserType | undefined)
 }
 
 export async function fetchLive<T>(title: string, page: number, pageSize: number): Promise<T> {

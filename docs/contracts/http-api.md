@@ -1,6 +1,6 @@
 # 契约：HTTP 接口清单
 
-> 类型：**contracts / 现状快照**。最后核对：2026-12-02。
+> 类型：**contracts / 现状快照**。最后核对：2026-12-06。
 > **每一行的来源路径都必须真实存在**——`scripts/docs-check.mjs` 会校验反引号里的路径。
 > 本表只列**已实现**的接口。计划中的接口写在 `docs/notes/*` 且 `status: proposed`，禁止出现在这里。
 > 鉴权列含义：`公开`=命中 `server/src/routers/index.ts` 白名单；`登录`=需有效 JWT；`管理员`=需过 `checkPromssion`。
@@ -11,7 +11,7 @@
 | 方法 路径 | 鉴权 | 说明 |
 |---|---|---|
 | `POST /api/auth/regist` | 公开 | 建用户，**role 硬编码 `student`**；重名 403 |
-| `POST /api/auth/login` | 公开 | 口令 `md5` 比对；成功写 cookie `authorization`(24h/httpOnly)；失败 **405** |
+| `POST /api/auth/login` | 公开 | 口令 `md5` 比对；成功写 cookie `authorization`(24h/httpOnly) 且 JWT `exp` 为 24h；失败 **405** |
 | `GET /api/auth/logout` | 公开 | 清 cookie |
 
 ### user — `server/src/routers/user.ts`
@@ -76,7 +76,7 @@
 | `POST /api/auth/login` | Mongoose（重复实现 Express 登录，失败 **401**） | `web/src/app/api/auth/login/route.ts` |
 | `GET /api/auth/logout` | 纯清 cookie | `web/src/app/api/auth/logout/route.ts`（`export function GET`，非 async） |
 | `GET /api/auth/user` | 读 `userId` 头 → Mongoose | `web/src/app/api/auth/user/route.ts` |
-| `POST /api/auth/user/service` | body.token → `parseToken` → Mongoose | `web/src/app/api/auth/user/service/route.ts` |
+| `POST /api/auth/user/service` | body.token → `parseToken` → Mongoose；token 无效/过期返回 **401** | `web/src/app/api/auth/user/service/route.ts` |
 | `GET/POST/PUT/PATCH/DELETE /api/ai-learn/[...path]` | **反向代理** → `AGENTS_API_URL` | `web/src/app/api/ai-learn/[...path]/route.ts` |
 
 > ⚠️ 一致性缺口：web 侧接口**不经过** `checkPromssion`，也没有 `startsWith` 白名单概念；
